@@ -1,122 +1,136 @@
 using System.Net;
+using System.Net.Sockets;
 using ImportsWorld;
-using ImportsWorld.wit.imports.wasi.io.v0_2_1;
-using ImportsWorld.wit.imports.wasi.sockets.v0_2_1;
+using ImportsWorld.wit.Imports.wasi.io.v0_2_0;
+using ImportsWorld.wit.Imports.wasi.sockets.v0_2_0;
 using Ais.Net.Receiver.Host.Wasi.Logging;
 
 namespace Ais.Net.Receiver.Host.Wasi.IO;
 
 /// <summary>
-/// A TcpClient-like class that works with WASI socket primitives
+/// A TcpClient-like class that works with WASI socket primitives (IPv4 only).
 /// </summary>
-public class WasiTcpClient : IDisposable
+public sealed class WasiTcpClient : IDisposable
 {
-    private readonly ILogger logger;
-    private ITcp.TcpSocket? tcpSocket;
-    private (IStreams.InputStream Input, IStreams.OutputStream Output)? streams;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(10);
 
-    /// <summary>
-    /// A TcpClient-like class that works with WASI socket primitives
-    /// </summary>
+    private readonly ILogger logger;
+    private ITcpImports.TcpSocket? tcpSocket;
+    private (IStreamsImports.InputStream Input, IStreamsImports.OutputStream Output)? streams;
+
     public WasiTcpClient(ILogger logger)
     {
         this.logger = logger;
     }
 
-    public bool Connected
-    {
-        get
-        {
-            try
-            {
-                // Try a non-blocking read of 0 bytes
-                byte[]? data = this.streams?.Input.Read(0);
-                logger?.Debug($"WasiTcpClient:Connected:True: {data?.Length} bytes available");
-                return true; // If we get here, data is available
-            }
-            catch (WitException)
-            {
-                logger?.Error("Error while Connected.");
-                return false; // If we get an exception, no data is available
-            }
-        }
-    }
+    /// <summary>
+    /// Gets the stream of bytes received from the remote host, or <see langword="null"/> before
+    /// <see cref="ConnectAsync"/> completes.
+    /// </summary>
+    public IStreamsImports.InputStream? InputStream => this.streams?.Input;
 
-    public WasiNetworkStream? GetStream() 
+    /// <summary>
+    /// Connects to <paramref name="host"/>, which can be an IPv4 address or a host name. Resolving a
+    /// host name needs Wasmtime's <c>-S allow-ip-name-lookup=y</c> flag.
+    /// </summary>
+    /// <exception cref="TimeoutException">The connection did not complete within <paramref name="timeout"/>.</exception>
+    public async Task ConnectAsync(string host, int port, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        if (this.streams.HasValue)
-        {
-            logger.Info("Creating network stream");
-            
-            return new WasiNetworkStream(this.streams.Value.Input, this.logger);
-        }
+        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
 
-        logger.Error("Failed to create network stream");
-        
-        return null;
-    }
-
-    public async Task ConnectAsync(string host, int port, CancellationToken cancellationToken)
-    {
-        this.logger.Info($"Connecting to {host}:{port}");
-        
         try
         {
-            // Parse IP address
-            IPAddress ipAddress = IPAddress.Parse(host);
-            byte[] addressBytes = ipAddress.GetAddressBytes();
-            
-            if (addressBytes.Length != 4)
-            {
-                throw new ArgumentException("Only IPv4 addresses are supported");
-            }
-            
-            // Create socket address
-            INetwork.Ipv4SocketAddress address = new((ushort)port, (addressBytes[0], addressBytes[1], addressBytes[2], addressBytes[3]));
-            INetwork.IpSocketAddress remoteAddress = INetwork.IpSocketAddress.Ipv4(address);
-            
-            // Get network instance
-            INetwork.Network network = InstanceNetworkInterop.InstanceNetwork();
-            
-            // Create socket
-            this.tcpSocket = TcpCreateSocketInterop.CreateTcpSocket(INetwork.IpAddressFamily.IPV4);
-            
-            // Connect
-            tcpSocket.StartConnect(network, remoteAddress);
-            
-            logger.Debug("Waiting for connection to complete...");
-            while (!cancellationToken.IsCancellationRequested)
+            INetworkImports.Network network = IInstanceNetworkImports.InstanceNetwork();
+
+            (byte, byte, byte, byte) ip = await this.ResolveIPv4Async(network, host, timeoutCts.Token).ConfigureAwait(false);
+
+            this.logger.Info($"Connecting to {ip.Item1}.{ip.Item2}.{ip.Item3}.{ip.Item4}:{port}");
+
+            INetworkImports.IpSocketAddress remoteAddress =
+                INetworkImports.IpSocketAddress.Ipv4(new INetworkImports.Ipv4SocketAddress((ushort)port, ip));
+
+            this.tcpSocket = ITcpCreateSocketImports.CreateTcpSocket(INetworkImports.IpAddressFamily.IPV4);
+            this.tcpSocket.StartConnect(network, remoteAddress);
+
+            this.logger.Debug("Waiting for connection to complete...");
+
+            while (true)
             {
                 try
                 {
-                    this.streams = tcpSocket.FinishConnect();
-                    logger.Info("Connection established");
+                    this.streams = this.tcpSocket.FinishConnect();
+                    this.logger.Info("Connection established");
                     return;
                 }
-                catch (WitException e) when (e.Value.ToString()!.Contains("WOULD_BLOCK"))
+                catch (WitException e) when (e.Value is INetworkImports.ErrorCode.WOULD_BLOCK)
                 {
-                    logger.Error("Connection in progress, waiting...");
-                    await Task.Delay(100, cancellationToken);
+                    await Task.Delay(PollInterval, timeoutCts.Token).ConfigureAwait(false);
                 }
             }
-            
-            throw new OperationCanceledException("Connection attempt was cancelled");
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            logger.Critical($"Connection error: {ex.Message}", ex);
-            throw;
+            throw new TimeoutException($"Could not connect to {host}:{port} within {timeout.TotalSeconds:0} seconds.");
+        }
+        catch (WitException e)
+        {
+            throw new SocketException(0, $"Could not connect to {host}:{port}: {e.Value}");
+        }
+    }
+
+    private async Task<(byte, byte, byte, byte)> ResolveIPv4Async(INetworkImports.Network network, string host, CancellationToken cancellationToken)
+    {
+        if (IPAddress.TryParse(host, out IPAddress? parsed))
+        {
+            byte[] bytes = parsed.GetAddressBytes();
+
+            if (bytes.Length != 4)
+            {
+                throw new ArgumentException($"Only IPv4 addresses are supported: {host}", nameof(host));
+            }
+
+            return (bytes[0], bytes[1], bytes[2], bytes[3]);
+        }
+
+        this.logger.Debug($"Resolving {host}");
+
+        using IIpNameLookupImports.ResolveAddressStream addresses = IIpNameLookupImports.ResolveAddresses(network, host);
+
+        while (true)
+        {
+            try
+            {
+                INetworkImports.IpAddress? address = addresses.ResolveNextAddress()
+                    ?? throw new SocketException(0, $"No IPv4 address found for {host}");
+
+                if (address.Tag == INetworkImports.IpAddress.Tags.Ipv4)
+                {
+                    return address.AsIpv4;
+                }
+            }
+            catch (WitException e) when (e.Value is INetworkImports.ErrorCode.WOULD_BLOCK)
+            {
+                await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+            }
+            catch (WitException e) when (e.Value is INetworkImports.ErrorCode.PERMANENT_RESOLVER_FAILURE)
+            {
+                throw new SocketException(0, $"Could not resolve {host}. If DNS is blocked, run Wasmtime with -S allow-ip-name-lookup=y.");
+            }
         }
     }
 
     public void Dispose()
     {
-        if (streams.HasValue)
+        // The streams are children of the socket, so they must be dropped first.
+        if (this.streams is { } s)
         {
-            streams.Value.Input?.Dispose();
-            streams.Value.Output?.Dispose();
-            streams = null;
+            s.Input.Dispose();
+            s.Output.Dispose();
+            this.streams = null;
         }
-        GC.SuppressFinalize(this);
+
+        this.tcpSocket?.Dispose();
+        this.tcpSocket = null;
     }
 }

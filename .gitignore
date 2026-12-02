@@ -400,3 +400,8 @@ FodyWeavers.xsd
 *.sln.iml
 wit/
 dist/
+# ZeroFailed build
+/.zf/**/extensions/
+_packages/
+_codeCoverage/
+dotnet-*.log

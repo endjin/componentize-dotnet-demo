@@ -1,0 +1,58 @@
+# Builds the dev container, then runs the ZeroFailed build (build.ps1) inside it: build the solution,
+# run each sample with Wasmtime (scripts/smoke-test.sh), and collect the WebAssembly components.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read  # install the ZeroFailed module from GitHub Packages
+
+jobs:
+  build:
+    name: Run Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # GitVersion needs the full history
+
+      - name: Build the dev container and run build.ps1
+        uses: devcontainers/ci@v0.3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ZF_EXTENSIONS_LOCK_MODE: Frozen
+        with:
+          push: never
+          # Variables passed through to the container. GITHUB_TOKEN reads the ZeroFailed GitHub Packages
+          # feed. GITHUB_ACTIONS is not passed on purpose: ZeroFailed would then write to GITHUB_OUTPUT,
+          # which is a file on the runner, not in the container. So the lock mode is set explicitly.
+          env: |
+            GITHUB_TOKEN
+            ZF_EXTENSIONS_LOCK_MODE
+          runCmd: pwsh -NoProfile -File ./build.ps1 -Configuration Release
+
+      - name: Upload WebAssembly components
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-components
+          path: _packages/wasm/
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-logs
+          path: artifacts/smoke-test/
+          if-no-files-found: ignore
