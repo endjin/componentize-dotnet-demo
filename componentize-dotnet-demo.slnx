@@ -1,0 +1,13 @@
+<Solution>
+  <!-- Both console samples are named 'console', so each is in a solution folder to keep the names unique. -->
+  <Folder Name="/console-http-request/">
+    <Project Path="console-http-request/console.csproj" />
+  </Folder>
+  <Folder Name="/console-http-request-rx/">
+    <Project Path="console-http-request-rx/console.csproj" />
+  </Folder>
+  <Project Path="hello-world/hello.csproj" />
+  <Project Path="wasi-http-server/wasi-http-server.csproj" />
+  <Project Path="wasi-sockets/wasi-sockets.csproj" />
+  <Project Path="Ais.Net.Receiver.Host.Wasi/Ais.Net.Receiver.Host.Wasi.csproj" />
+</Solution>

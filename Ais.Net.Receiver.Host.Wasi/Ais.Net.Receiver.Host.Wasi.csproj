@@ -1,7 +1,8 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
+        <!-- NativeAOT-LLVM still tracks the .NET 10 runtime; build with the .NET 11 SDK. -->
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
@@ -13,15 +14,12 @@
         <SelfContained>true</SelfContained>
     </PropertyGroup>
 
+    <!-- Versions are managed centrally in ../Directory.Packages.props -->
     <ItemGroup>
-        <PackageReference Include="Ais.Net.Models" Version="0.3.1" />
-        <PackageReference Include="Ais.Net.Receiver" Version="0.3.8" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <PackageReference Update="Microsoft.DotNet.ILCompiler.LLVM" Version="10.0.0-preview.2.25220.1" />
-        <PackageReference Include="BytecodeAlliance.Componentize.DotNet.Wasm.SDK" Version="0.7.0-preview00010" />
-        <PackageReference Include="runtime.$(NETCoreSdkPortableRuntimeIdentifier).microsoft.dotnet.ilcompiler.llvm" Version="10.0.0-preview.2.25220.1" />
+        <PackageReference Include="BytecodeAlliance.Componentize.DotNet.Wasm.SDK" />
+        <PackageReference Include="runtime.$(NETCoreSdkPortableRuntimeIdentifier).Microsoft.DotNet.ILCompiler.LLVM" />
+        <PackageReference Include="Ais.Net.Models" />
+        <PackageReference Include="Ais.Net.Receiver" />
     </ItemGroup>
 
     <ItemGroup>

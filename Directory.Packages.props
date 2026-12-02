@@ -1,0 +1,30 @@
+<Project>
+  <!--
+    Central package versions for every sample in this repository.
+
+    The NativeAOT-LLVM compiler (Microsoft.DotNet.ILCompiler.LLVM) is only published to the
+    dotnet-experimental feed, and it still tracks the .NET 10 runtime. The samples therefore
+    target net10.0, but are built with the .NET 11 SDK (see global.json).
+
+    Find newer versions at:
+      https://dev.azure.com/dnceng/public/_artifacts/feed/dotnet-experimental
+      https://www.nuget.org/packages/BytecodeAlliance.Componentize.DotNet.Wasm.SDK
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- The componentize-dotnet SDK pulls in Microsoft.DotNet.ILCompiler.LLVM transitively; pin it so
+         it always matches the runtime.<rid> compiler package version below. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <ILCompilerLLVMVersion>10.0.0-rc.1.26355.1</ILCompilerLLVMVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="BytecodeAlliance.Componentize.DotNet.Wasm.SDK" Version="0.8.0-preview00011" />
+    <PackageVersion Include="Microsoft.DotNet.ILCompiler.LLVM" Version="$(ILCompilerLLVMVersion)" />
+    <PackageVersion Include="runtime.$(NETCoreSdkPortableRuntimeIdentifier).Microsoft.DotNet.ILCompiler.LLVM" Version="$(ILCompilerLLVMVersion)" />
+
+    <PackageVersion Include="System.Reactive" Version="7.0.0" />
+    <PackageVersion Include="Ais.Net.Models" Version="1.0.5" />
+    <PackageVersion Include="Ais.Net.Receiver" Version="1.0.5" />
+  </ItemGroup>
+</Project>

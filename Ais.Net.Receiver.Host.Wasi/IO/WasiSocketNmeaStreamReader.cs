@@ -4,92 +4,60 @@ using Ais.Net.Receiver.Receiver;
 namespace Ais.Net.Receiver.Host.Wasi.IO;
 
 /// <summary>
-/// WASI-compatible implementation of INmeaStreamReader that uses WASI socket primitives
+/// WASI-compatible implementation of <see cref="INmeaStreamReader"/> that uses WASI socket primitives.
 /// </summary>
-public class WasiSocketNmeaStreamReader : INmeaStreamReader
+public sealed class WasiSocketNmeaStreamReader : INmeaStreamReader
 {
     private readonly ILogger logger;
+    private readonly TimeSpan connectTimeout;
     private WasiTcpClient? tcpClient;
-    private WasiNetworkStream? stream;
-    private WasiStreamReader? reader;
+    private WasiLineReader? reader;
 
-    public WasiSocketNmeaStreamReader(ILogger? logger = null)
+    public WasiSocketNmeaStreamReader(ILogger logger, TimeSpan connectTimeout)
     {
-        this.logger = logger ?? new ConsoleLogger();
+        this.logger = logger;
+        this.connectTimeout = connectTimeout;
     }
 
     /// <summary>
-    /// Gets a value indicating whether data is available to read
+    /// Gets a value indicating whether the reader is connected and the remote host has not closed the stream.
     /// </summary>
-    public bool DataAvailable
-    {
-        get
-        {
-            logger?.Debug($"WasiSocketNmeaStreamReader:DataAvailable:{this.stream?.DataAvailable}");
-            return this.stream?.DataAvailable ?? false;
-        }
-    }
+    public bool Connected => this.reader is { EndOfStream: false };
 
     /// <summary>
-    /// Gets a value indicating whether the reader is connected
-    /// </summary>
-    public bool Connected
-    {
-        get
-        {
-            logger?.Debug($"WasiSocketNmeaStreamReader:Connected:{this.tcpClient?.Connected}");
-            return this.tcpClient?.Connected ?? false;
-        }
-    }
-
-    /// <summary>
-    /// Connects to the specified host and port
+    /// Connects to the specified host and port.
     /// </summary>
     public async Task ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
-        this.logger.Debug($"Connecting to AIS source: {host}:{port}");
+        // The receiver reconnects by calling ConnectAsync again, so release any earlier connection.
+        await this.DisposeAsync().ConfigureAwait(false);
 
         try
         {
-            this.tcpClient = new WasiTcpClient(logger);
-            await this.tcpClient.ConnectAsync(host, port, cancellationToken);
-            this.stream = this.tcpClient.GetStream();
-            if (this.stream == null)
-            {
-                throw new InvalidOperationException("Failed to get network stream");
-            }
-            this.reader = new WasiStreamReader(this.stream.InputStream, logger);
-            this.logger.Info("Connected successfully to AIS source");
+            this.tcpClient = new WasiTcpClient(this.logger);
+            await this.tcpClient.ConnectAsync(host, port, this.connectTimeout, cancellationToken).ConfigureAwait(false);
+            this.reader = new WasiLineReader(this.tcpClient.InputStream!, this.logger);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            this.logger.Error($"Connection failed: {ex.Message}");
-            // If connection fails, clean up resources
-            await this.DisposeAsync();
+            this.logger.Error(ex.Message);
+            await this.DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
     /// <summary>
-    /// Reads a line of text from the stream
+    /// Reads a line from the stream as raw bytes (NMEA sentences are ASCII), or returns
+    /// <see langword="null"/> at the end of the stream.
     /// </summary>
-    public async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
-    {
-        return this.reader is not null
-            ? await this.reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)
-            : null;
-    }
+    public ValueTask<ReadOnlyMemory<byte>?> ReadLineAsync(CancellationToken cancellationToken) =>
+        this.reader?.ReadLineAsync(cancellationToken) ?? ValueTask.FromResult<ReadOnlyMemory<byte>?>(null);
 
-    /// <summary>
-    /// Disposes of resources used by this reader
-    /// </summary>
     public ValueTask DisposeAsync()
     {
-        reader?.Dispose();
-        stream?.Dispose();
-        tcpClient?.Dispose();
-
-        GC.SuppressFinalize(this);
+        this.reader = null;
+        this.tcpClient?.Dispose();
+        this.tcpClient = null;
         return ValueTask.CompletedTask;
     }
 }

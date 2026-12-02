@@ -1,12 +1,12 @@
 ﻿using System.Text;
-using ProxyWorld.wit.imports.wasi.http.v0_2_0;
-using ProxyWorld.wit.imports.wasi.io.v0_2_0;
+using ProxyWorld.wit.Imports.wasi.http.v0_2_0;
+using ProxyWorld.wit.Imports.wasi.io.v0_2_0;
 
-namespace ProxyWorld.wit.exports.wasi.http.v0_2_0;
+namespace ProxyWorld.wit.Exports.wasi.http.v0_2_0;
 
-public class IncomingHandlerImpl : IIncomingHandler
+public class IncomingHandlerExportsImpl : IIncomingHandlerExports
 {
-    public static void Handle(ITypes.IncomingRequest request, ITypes.ResponseOutparam responseOut)
+    public static void Handle(ITypesImports.IncomingRequest request, ITypesImports.ResponseOutparam responseOut)
     {
         byte[] content = "Hello, World!"u8.ToArray();
         List<(string, byte[])> headers =
@@ -15,14 +15,18 @@ public class IncomingHandlerImpl : IIncomingHandler
             ("content-length", Encoding.ASCII.GetBytes(content.Length.ToString()))
         ];
 
-        ITypes.OutgoingResponse response = new(ITypes.Fields.FromList(headers));
-        ITypes.OutgoingBody body = response.Body();
+        ITypesImports.OutgoingResponse response = new(ITypesImports.Fields.FromList(headers));
+        ITypesImports.OutgoingBody body = response.Body();
 
-        ITypes.ResponseOutparam.Set(responseOut, Result<ITypes.OutgoingResponse, ITypes.ErrorCode>.Ok(response));
+        ITypesImports.ResponseOutparam.Set(responseOut, Result<ITypesImports.OutgoingResponse, ITypesImports.ErrorCode>.Ok(response));
 
-        using IStreams.OutputStream stream = body.Write();
-        stream.BlockingWriteAndFlush(content);
+        // The output stream is a child resource of the body, so it must be dropped
+        // before the body is finished, otherwise wasmtime traps with "resource has children".
+        using (IStreamsImports.OutputStream stream = body.Write())
+        {
+            stream.BlockingWriteAndFlush(content);
+        }
 
-        ITypes.OutgoingBody.Finish(body, null);
+        ITypesImports.OutgoingBody.Finish(body, null);
     }
 }

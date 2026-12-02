@@ -1,0 +1,21 @@
+{
+  "name": "componentize-dotnet (.NET 11 + WASI)",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-dotnettools.csdevkit",
+        "bytecodealliance.wit-idl",
+        "dtsvet.vscode-wasm"
+      ]
+    }
+  },
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "wasi-http-server" }
+  },
+  "postCreateCommand": "dotnet --info && wasmtime --version && wasm-tools --version && wac --version",
+  "remoteUser": "vscode"
+}
