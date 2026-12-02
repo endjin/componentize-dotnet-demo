@@ -72,8 +72,9 @@ test_wasi-http-server() {
     wasmtime serve -S cli bin/$CONFIGURATION/net10.0/wasi-wasm/publish/wasi-http-server.wasm --addr "127.0.0.1:$HTTP_PORT" > "$log.server" 2>&1 &
     local server=$!
 
+    # Bound each request too: a server that accepts the connection but never responds must not hang the test.
     for _ in $(seq 1 60); do
-        if response="$(curl -fsS "http://127.0.0.1:$HTTP_PORT/" 2>/dev/null)"; then
+        if response="$(curl -fsS --connect-timeout 2 --max-time 10 "http://127.0.0.1:$HTTP_PORT/" 2>/dev/null)"; then
             echo "curl: $response" >> "$log"
             [[ "$response" == "Hello, World!" ]] && status=0
             break
